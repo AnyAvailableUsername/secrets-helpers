@@ -1,77 +1,66 @@
 <#
 .SYNOPSIS
-Encrypts every '*.secret' file in the repository to '<file>.encrypted' for all recipients.
+Encrypts every file marked '.secret' in the repository for all recipients.
 
 .DESCRIPTION
-Discovers plaintext with ripgrep (including git-ignored files, excluding .git), encrypts
-each file with age for every public key in recipients.txt, and only then replaces the
-existing '.secret.encrypted' file. Plaintext files are kept. Run this again after adding
-a recipient so the ciphertext also covers the new key; always use local plaintext, i.e.
-run ./decrypt-secrets.ps1 first if your plaintext may be stale.
+Resolves the nearest Git repository root from the current directory (or uses -RepoRoot).
+Discovers marked files recursively with ripgrep, including hidden and git-ignored files
+while excluding .git. The '.encrypted' marker is inserted immediately after '.secret':
+
+    table.secret.xlsx  -> table.secret.encrypted.xlsx
+    foo.secret         -> foo.secret.encrypted
+    archive.secret.tar.gz -> archive.secret.encrypted.tar.gz
+
+Files that already have '.encrypted' immediately after '.secret' are ciphertext and are
+never treated as plaintext.
+
+Each file is encrypted with age for every public key in .confidants. Output is written
+to a temporary file and replaces the existing ciphertext only after age succeeds, so a
+failed run never leaves truncated ciphertext. Plaintext files are kept. Re-run this after
+adding a recipient, using current plaintext (run 'secrets decrypt' first if unsure).
+
+.PARAMETER RepoRoot
+Optional repository root. Defaults to the nearest directory containing .git, walking
+upward from the current directory.
 
 .EXAMPLE
-./encrypt-secrets.ps1
+secrets encrypt
+
+.EXAMPLE
+./Encrypt-Secrets.ps1
 #>
 [CmdletBinding()]
-param()
+param(
+    [string]$RepoRoot
+)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Secrets-Common.ps1')
 
-$RepoRoot = $PSScriptRoot
-$RecipientsFile = Join-Path $RepoRoot 'recipients.txt'
-$EncryptedSuffix = '.encrypted'
+Assert-SecretsTools -Tool @('age', 'rg')
 
-foreach ($tool in @('age', 'rg')) {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "'$tool' was not found on PATH. Install age (https://github.com/FiloSottile/age) and ripgrep first."
-    }
-}
+$RepoRoot = Resolve-SecretsRepoRoot -RepoRoot $RepoRoot
+$RecipientsFile = Get-SecretsConfidantsPath -RepoRoot $RepoRoot
 
 if (-not (Test-Path -LiteralPath $RecipientsFile)) {
-    throw "recipients.txt not found at '$RecipientsFile'. Run ./init-age-recipient.ps1 first."
+    throw ".confidants not found at '$RecipientsFile'. Run 'secrets init' first."
 }
 
-$recipients = @(
-    Get-Content -LiteralPath $RecipientsFile -Encoding UTF8 |
-        ForEach-Object { $_.Trim() } |
-        Where-Object { $_ -and -not $_.StartsWith('#') }
-)
+$recipients = @(Get-SecretsRecipients -RecipientsFile $RecipientsFile)
 if ($recipients.Count -eq 0) {
-    throw "No recipients found in '$RecipientsFile'. Run ./init-age-recipient.ps1 first."
+    throw "No recipients found in '$RecipientsFile'. Run 'secrets init' first."
 }
 $invalid = @($recipients | Where-Object { $_ -notmatch '^age1[0-9a-z]+$' })
 if ($invalid.Count -gt 0) {
-    throw "Invalid recipient line(s) in recipients.txt: $($invalid -join ', ')"
+    throw "Invalid recipient line(s) in .confidants: $($invalid -join ', ')"
 }
 
-function Get-MatchingFiles {
-    param(
-        [Parameter(Mandatory = $true)][string]$Root,
-        [Parameter(Mandatory = $true)][string]$Pattern
-    )
-
-    Push-Location -LiteralPath $Root
-    try {
-        $found = & rg --files --hidden --no-ignore --glob $Pattern
-        $exitCode = $LASTEXITCODE
-    }
-    finally {
-        Pop-Location
-    }
-
-    if ($exitCode -gt 1) {
-        throw "ripgrep failed with exit code $exitCode while searching for '$Pattern'."
-    }
-    if ($exitCode -eq 1 -or -not $found) {
-        return @()
-    }
-
-    return @($found | Where-Object { $_ -notmatch '(^|[\\/])\.git[\\/]' })
-}
-
-$relativePaths = Get-MatchingFiles -Root $RepoRoot -Pattern '*.secret'
+$relativePaths = @(
+    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @('*.secret', '*.secret.*') |
+        Where-Object { -not (Test-SecretsEncryptedPath -Path (Join-Path $RepoRoot $_)) }
+)
 if ($relativePaths.Count -eq 0) {
-    Write-Host "No '*.secret' files found under $RepoRoot - nothing to encrypt."
+    Write-Host "No files marked '$($script:SecretsMarker)' found under $RepoRoot - nothing to encrypt."
     return
 }
 
@@ -85,7 +74,8 @@ $failed = @()
 
 foreach ($relativePath in $relativePaths) {
     $source = Join-Path $RepoRoot $relativePath
-    $target = $source + $EncryptedSuffix
+    $target = ConvertTo-SecretsEncryptedPath -Path $source
+    $relativeTarget = Get-SecretsRelativeTargetPath -RelativeSource $relativePath -TargetName (Split-Path -Leaf $target)
     $directory = Split-Path -Parent $source
     $temp = Join-Path $directory ('.' + [System.IO.Path]::GetRandomFileName())
 
@@ -101,7 +91,7 @@ foreach ($relativePath in $relativePaths) {
 
         Move-Item -LiteralPath $temp -Destination $target -Force
         $encrypted += $target
-        Write-Host "encrypted  $relativePath -> $relativePath$EncryptedSuffix"
+        Write-Host "encrypted  $relativePath -> $relativeTarget"
     }
     catch {
         if (Test-Path -LiteralPath $temp) {
@@ -116,5 +106,5 @@ Write-Host "Encrypted $($encrypted.Count) file(s) for $($recipients.Count) recip
 if ($failed.Count -gt 0) {
     Write-Host "FAILED $($failed.Count) file(s):" -ForegroundColor Red
     $failed | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-    exit 1
+    throw "Failed to encrypt $($failed.Count) file(s)."
 }

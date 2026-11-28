@@ -5,4 +5,4 @@
 #
 # Lines starting with '#' and blank lines are ignored.
 # NEVER put a private identity (AGE-SECRET-KEY-1...) in this file.
-# Add a key with: ./init-age-recipient.ps1 (it appends the public key here).
+# Add a key with: ./Init-Confidant.ps1 (it appends the public key here).

@@ -1,78 +1,56 @@
 <#
 .SYNOPSIS
-Decrypts every '*.secret.encrypted' file in the repository using the local age identity.
+Decrypts every '.secret.encrypted' file in the repository using the user's age identity.
 
 .DESCRIPTION
-Discovers ciphertext with ripgrep (including git-ignored paths, excluding .git) and
-writes each file back to its plaintext name by removing only the final '.encrypted'.
-Decryption targets are only replaced after age succeeded; ciphertext is kept.
+Resolves the nearest Git repository root from the current directory (or uses -RepoRoot).
+Discovers ciphertext recursively with ripgrep, including hidden and git-ignored paths while
+excluding .git. The '.encrypted' marker is removed from immediately after '.secret':
 
-The identity is read from %APPDATA%\age\keys\<repo-folder>.txt by default and is never
-written into the repository. Use -IdentityPath to point at a different local key file.
+    table.secret.encrypted.xlsx -> table.secret.xlsx
+    foo.secret.encrypted        -> foo.secret
+    archive.secret.encrypted.tar.gz -> archive.secret.tar.gz
 
-.PARAMETER IdentityPath
-Optional age identity file. Defaults to %APPDATA%\age\keys\<repo-folder>.txt.
+The identity is the user-wide file at %APPDATA%\age\keys\identity.txt; run 'secrets init'
+to create it. It is never written into a repository.
+
+Each plaintext target is replaced only after age succeeds. Decryption OVERWRITES existing
+local plaintext with the committed ciphertext, so encrypt local edits before decrypting.
+Ciphertext files are kept.
+
+.PARAMETER RepoRoot
+Optional repository root. Defaults to the nearest directory containing .git, walking
+upward from the current directory.
 
 .EXAMPLE
-./decrypt-secrets.ps1
+secrets decrypt
 
 .EXAMPLE
-./decrypt-secrets.ps1 -IdentityPath D:\keys\empty.txt
+./Decrypt-Secrets.ps1
 #>
 [CmdletBinding()]
 param(
-    [string]$IdentityPath
+    [string]$RepoRoot
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Secrets-Common.ps1')
 
-$RepoRoot = $PSScriptRoot
-$EncryptedSuffix = '.encrypted'
+Assert-SecretsTools -Tool @('age', 'rg')
 
-foreach ($tool in @('age', 'rg')) {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "'$tool' was not found on PATH. Install age (https://github.com/FiloSottile/age) and ripgrep first."
-    }
-}
-
-if (-not $IdentityPath) {
-    $repoFolderName = Split-Path -Leaf $RepoRoot
-    $IdentityPath = Join-Path (Join-Path $env:APPDATA 'age\keys') ($repoFolderName + '.txt')
-}
-$IdentityPath = [System.IO.Path]::GetFullPath($IdentityPath)
+$RepoRoot = Resolve-SecretsRepoRoot -RepoRoot $RepoRoot
+$IdentityPath = Get-SecretsIdentityPath
 
 if (-not (Test-Path -LiteralPath $IdentityPath)) {
-    throw "No age identity at '$IdentityPath'. Run ./init-age-recipient.ps1 first, or pass -IdentityPath."
+    throw "No age identity at '$IdentityPath'. Run 'secrets init' inside a Git repository first."
 }
 
-function Get-MatchingFiles {
-    param(
-        [Parameter(Mandatory = $true)][string]$Root,
-        [Parameter(Mandatory = $true)][string]$Pattern
-    )
-
-    Push-Location -LiteralPath $Root
-    try {
-        $found = & rg --files --hidden --no-ignore --glob $Pattern
-        $exitCode = $LASTEXITCODE
-    }
-    finally {
-        Pop-Location
-    }
-
-    if ($exitCode -gt 1) {
-        throw "ripgrep failed with exit code $exitCode while searching for '$Pattern'."
-    }
-    if ($exitCode -eq 1 -or -not $found) {
-        return @()
-    }
-
-    return @($found | Where-Object { $_ -notmatch '(^|[\\/])\.git[\\/]' })
-}
-
-$relativePaths = Get-MatchingFiles -Root $RepoRoot -Pattern ('*.secret' + $EncryptedSuffix)
+$relativePaths = @(
+    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @('*.secret.encrypted', '*.secret.encrypted.*') |
+        Where-Object { Test-SecretsEncryptedPath -Path (Join-Path $RepoRoot $_) }
+)
 if ($relativePaths.Count -eq 0) {
-    Write-Host "No '*$EncryptedSuffix' files found under $RepoRoot - nothing to decrypt."
+    Write-Host "No '$($script:SecretsMarker)$($script:SecretsEncryptedMarker)' files found under $RepoRoot - nothing to decrypt."
     return
 }
 
@@ -81,11 +59,12 @@ $failed = @()
 
 foreach ($relativePath in $relativePaths) {
     $source = Join-Path $RepoRoot $relativePath
-    if (-not $source.EndsWith($EncryptedSuffix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    if (-not (Test-SecretsEncryptedPath -Path $source)) {
         continue
     }
 
-    $target = $source.Substring(0, $source.Length - $EncryptedSuffix.Length)
+    $target = ConvertTo-SecretsPlaintextPath -Path $source
+    $relativeTarget = Get-SecretsRelativeTargetPath -RelativeSource $relativePath -TargetName (Split-Path -Leaf $target)
     $directory = Split-Path -Parent $source
     $temp = Join-Path $directory ('.' + [System.IO.Path]::GetRandomFileName())
 
@@ -101,7 +80,7 @@ foreach ($relativePath in $relativePaths) {
 
         Move-Item -LiteralPath $temp -Destination $target -Force
         $decrypted += $target
-        Write-Host "decrypted  $relativePath -> $([System.IO.Path]::GetFileName($target))"
+        Write-Host "decrypted  $relativePath -> $relativeTarget"
     }
     catch {
         if (Test-Path -LiteralPath $temp) {
@@ -116,5 +95,5 @@ Write-Host "Decrypted $($decrypted.Count) file(s) using $IdentityPath"
 if ($failed.Count -gt 0) {
     Write-Host "FAILED $($failed.Count) file(s):" -ForegroundColor Red
     $failed | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-    exit 1
+    throw "Failed to decrypt $($failed.Count) file(s)."
 }
