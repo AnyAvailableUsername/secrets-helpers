@@ -1,0 +1,8 @@
+# age recipients for this repository.
+#
+# One public key per line, for example:
+#   age1qz6m4ms4m4ms4m4ms4m4ms4m4ms4m4ms4m4ms4m4ms4m4ms4m4m
+#
+# Lines starting with '#' and blank lines are ignored.
+# NEVER put a private identity (AGE-SECRET-KEY-1...) in this file.
+# Add a key with: ./init-age-recipient.ps1 (it appends the public key here).
