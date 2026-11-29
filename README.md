@@ -9,6 +9,15 @@ run it from any subdirectory.
 
 ## Install
 
+Install the external requirements (requires `winget`) if they are not already
+available:
+
+```powershell
+./Install-Requirements.ps1
+```
+
+Then install the helper scripts and PowerShell command:
+
 ```powershell
 ./Install-SecretsHelpers.ps1
 ```
