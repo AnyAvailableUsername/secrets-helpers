@@ -37,9 +37,11 @@ both forms resolve the repository from the current directory.
 | `secrets init` | Creates the user-wide identity if absent and adds its public key to this repository's `.confidants` (creating the file if needed). |
 | `secrets encrypt` | Encrypts every plaintext secrets file for all keys in `.confidants`. |
 | `secrets decrypt` | Decrypts every ciphertext file using the user-wide identity. |
+| `secrets help` | Shows command usage and a short description of each command. |
 
 `secrets init` only needs to be run on a new machine (to create the identity) and in each
 repository (to register its public key). All commands fail if there is no Git root.
+Run `secrets` without a command to show the same help.
 
 ## Filenames
 
