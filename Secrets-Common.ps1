@@ -5,10 +5,10 @@ Shared helpers for the secrets scripts. Dot-source this file; do not run it dire
 .DESCRIPTION
 Provides Git root resolution, the repository '.confidants' path, external tool checks,
 the shared user identity path, ripgrep-based discovery, recipient parsing, and the
-'.secret' / '.secret.encrypted' filename mapping.
+'.secret' and '.env' / encrypted filename mappings.
 #>
 
-$script:SecretsMarker = '.secret'
+$script:SecretsMarkers = @('.secret', '.env')
 $script:SecretsEncryptedMarker = '.encrypted'
 
 function Resolve-SecretsFullPath {
@@ -140,12 +140,22 @@ function Get-SecretsMatchingFiles {
     )
 }
 
-function Get-SecretsMarkerIndex {
+function Get-SecretsMarkerMatch {
     param(
         [Parameter(Mandatory = $true)][string]$Name
     )
 
-    return $Name.LastIndexOf($script:SecretsMarker, [System.StringComparison]::OrdinalIgnoreCase)
+    $match = $null
+    foreach ($marker in $script:SecretsMarkers) {
+        $index = $Name.LastIndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase)
+        if ($index -ge 0 -and ($null -eq $match -or $index -gt $match.Index)) {
+            $match = [pscustomobject]@{
+                Index = $index
+                Marker = $marker
+            }
+        }
+    }
+    return $match
 }
 
 function Test-SecretsEncryptedPath {
@@ -154,12 +164,12 @@ function Test-SecretsEncryptedPath {
     )
 
     $name = Split-Path -Leaf $Path
-    $index = Get-SecretsMarkerIndex -Name $name
-    if ($index -lt 0) {
+    $markerMatch = Get-SecretsMarkerMatch -Name $name
+    if ($null -eq $markerMatch) {
         return $false
     }
 
-    $tail = $name.Substring($index + $script:SecretsMarker.Length)
+    $tail = $name.Substring($markerMatch.Index + $markerMatch.Marker.Length)
     if (-not $tail.StartsWith($script:SecretsEncryptedMarker, [System.StringComparison]::OrdinalIgnoreCase)) {
         return $false
     }
@@ -175,17 +185,17 @@ function ConvertTo-SecretsEncryptedPath {
 
     $directory = Split-Path -Parent $Path
     $name = Split-Path -Leaf $Path
-    $index = Get-SecretsMarkerIndex -Name $name
-    if ($index -lt 0) {
-        throw "Not a secrets file (missing '$($script:SecretsMarker)' marker): '$Path'."
+    $markerMatch = Get-SecretsMarkerMatch -Name $name
+    if ($null -eq $markerMatch) {
+        throw "Not a secrets file (missing a '$($script:SecretsMarkers -join "' or '")' marker): '$Path'."
     }
 
     if (Test-SecretsEncryptedPath -Path $Path) {
         return $Path
     }
 
-    $tail = $name.Substring($index + $script:SecretsMarker.Length)
-    $newName = $name.Substring(0, $index + $script:SecretsMarker.Length) +
+    $tail = $name.Substring($markerMatch.Index + $markerMatch.Marker.Length)
+    $newName = $name.Substring(0, $markerMatch.Index + $markerMatch.Marker.Length) +
         $script:SecretsEncryptedMarker + $tail
     return [System.IO.Path]::Combine($directory, $newName)
 }
@@ -197,17 +207,17 @@ function ConvertTo-SecretsPlaintextPath {
 
     $directory = Split-Path -Parent $Path
     $name = Split-Path -Leaf $Path
-    $index = Get-SecretsMarkerIndex -Name $name
-    if ($index -lt 0) {
-        throw "Not a secrets ciphertext (missing '$($script:SecretsMarker)' marker): '$Path'."
+    $markerMatch = Get-SecretsMarkerMatch -Name $name
+    if ($null -eq $markerMatch) {
+        throw "Not a secrets ciphertext (missing a '$($script:SecretsMarkers -join "' or '")' marker): '$Path'."
     }
 
     if (-not (Test-SecretsEncryptedPath -Path $Path)) {
         throw "Not a secrets ciphertext (missing '$($script:SecretsEncryptedMarker)' marker): '$Path'."
     }
 
-    $tail = $name.Substring($index + $script:SecretsMarker.Length)
-    $newName = $name.Substring(0, $index + $script:SecretsMarker.Length) +
+    $tail = $name.Substring($markerMatch.Index + $markerMatch.Marker.Length)
+    $newName = $name.Substring(0, $markerMatch.Index + $markerMatch.Marker.Length) +
         $tail.Substring($script:SecretsEncryptedMarker.Length)
     return [System.IO.Path]::Combine($directory, $newName)
 }

@@ -1,15 +1,19 @@
 <#
 .SYNOPSIS
-Decrypts every '.secret.encrypted' file in the repository using the user's age identity.
+Decrypts every '.secret.encrypted' or '.env.encrypted' file in the repository using the
+user's age identity.
 
 .DESCRIPTION
 Resolves the nearest Git repository root from the current directory (or uses -RepoRoot).
 Discovers ciphertext recursively with ripgrep, including hidden and git-ignored paths while
-excluding .git. The '.encrypted' marker is removed from immediately after '.secret':
+excluding .git. The '.encrypted' marker is removed from immediately after '.secret' or
+'.env':
 
     table.secret.encrypted.xlsx -> table.secret.xlsx
     foo.secret.encrypted        -> foo.secret
     archive.secret.encrypted.tar.gz -> archive.secret.tar.gz
+    .env.encrypted              -> .env
+    .env.encrypted.local        -> .env.local
 
 The identity is the user-wide file at %APPDATA%\age\keys\identity.txt; run 'secrets init'
 to create it. It is never written into a repository.
@@ -46,11 +50,13 @@ if (-not (Test-Path -LiteralPath $IdentityPath)) {
 }
 
 $relativePaths = @(
-    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @('*.secret.encrypted', '*.secret.encrypted.*') |
+    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @(
+        '*.secret.encrypted', '*.secret.encrypted.*', '*.env.encrypted', '*.env.encrypted.*'
+    ) |
         Where-Object { Test-SecretsEncryptedPath -Path (Join-Path $RepoRoot $_) }
 )
 if ($relativePaths.Count -eq 0) {
-    Write-Host "No '$($script:SecretsMarker)$($script:SecretsEncryptedMarker)' files found under $RepoRoot - nothing to decrypt."
+    Write-Host "No encrypted files marked '$($script:SecretsMarkers -join "' or '")' found under $RepoRoot - nothing to decrypt."
     return
 }
 

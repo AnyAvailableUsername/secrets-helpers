@@ -1,10 +1,11 @@
 # Repository secrets with age
 
 Keeps plaintext secrets local and commits only age ciphertext. Secret files contain
-`.secret` in their name; ciphertext inserts `.encrypted` immediately after that marker.
-Both files stay on disk; nothing is deleted. Every command works on the nearest Git
-repository root, found by walking upward from the current directory to a `.git` directory
-or file, so you can run it from any subdirectory.
+`.secret` or `.env` in their name; `.env` is an alias for `.secret`. Ciphertext inserts
+`.encrypted` immediately after the marker, preserving the original name. Both files stay
+on disk; nothing is deleted. Every command works on the nearest Git repository root, found
+by walking upward from the current directory to a `.git` directory or file, so you can
+run it from any subdirectory.
 
 ## Install
 
@@ -38,10 +39,13 @@ repository (to register its public key). All commands fail if there is no Git ro
 | `table.secret.xlsx` | `table.secret.encrypted.xlsx` |
 | `foo.secret` | `foo.secret.encrypted` |
 | `archive.secret.tar.gz` | `archive.secret.encrypted.tar.gz` |
+| `.env` | `.env.encrypted` |
+| `.env.local` | `.env.encrypted.local` |
 
 Discovery is recursive and uses `rg --files --hidden --no-ignore`, so hidden and
 git-ignored plaintext is found while `.git` is excluded. Files that already have
-`.encrypted` immediately after `.secret` are treated as ciphertext, not plaintext.
+`.encrypted` immediately after `.secret` or `.env` are treated as ciphertext, not
+plaintext.
 
 ## Identity and confidants
 

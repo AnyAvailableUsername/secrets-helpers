@@ -1,18 +1,21 @@
 <#
 .SYNOPSIS
-Encrypts every file marked '.secret' in the repository for all recipients.
+Encrypts every file marked '.secret' or '.env' in the repository for all recipients.
 
 .DESCRIPTION
 Resolves the nearest Git repository root from the current directory (or uses -RepoRoot).
 Discovers marked files recursively with ripgrep, including hidden and git-ignored files
-while excluding .git. The '.encrypted' marker is inserted immediately after '.secret':
+while excluding .git. The '.encrypted' marker is inserted immediately after '.secret' or
+'.env':
 
     table.secret.xlsx  -> table.secret.encrypted.xlsx
     foo.secret         -> foo.secret.encrypted
     archive.secret.tar.gz -> archive.secret.encrypted.tar.gz
+    .env               -> .env.encrypted
+    .env.local         -> .env.encrypted.local
 
-Files that already have '.encrypted' immediately after '.secret' are ciphertext and are
-never treated as plaintext.
+Files that already have '.encrypted' immediately after either marker are ciphertext and
+are never treated as plaintext.
 
 Each file is encrypted with age for every public key in .confidants. Output is written
 to a temporary file and replaces the existing ciphertext only after age succeeds, so a
@@ -56,11 +59,11 @@ if ($invalid.Count -gt 0) {
 }
 
 $relativePaths = @(
-    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @('*.secret', '*.secret.*') |
+    Get-SecretsMatchingFiles -Root $RepoRoot -Pattern @('*.secret', '*.secret.*', '*.env', '*.env.*') |
         Where-Object { -not (Test-SecretsEncryptedPath -Path (Join-Path $RepoRoot $_)) }
 )
 if ($relativePaths.Count -eq 0) {
-    Write-Host "No files marked '$($script:SecretsMarker)' found under $RepoRoot - nothing to encrypt."
+    Write-Host "No files marked '$($script:SecretsMarkers -join "' or '")' found under $RepoRoot - nothing to encrypt."
     return
 }
 
